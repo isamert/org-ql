@@ -277,11 +277,42 @@ automatically from the query."
 
 ;; This section implements support for Org dynamic blocks.  See Info node `(org)Dynamic blocks'.
 
+(require 'org-id)
 (require 'org-table)
+
+(defun org-ql-search--dblock-scope (scope)
+  "Return the buffers or files to search for dynamic block SCOPE."
+  (pcase scope
+    ((or 'nil 'buffer "buffer") (current-buffer))
+    ((or 'org-agenda-files "org-agenda-files") (org-agenda-files))
+    ((or 'org-directory "org-directory") (org-ql-search-directories-files))
+    ((or 'all "all")
+     ;; An agenda file may already be among the open Org buffers.
+     (delete-dups (append (--map (or (find-buffer-visiting it) it) (org-agenda-files))
+                          (org-ql-view--expand-buffers-files "all"))))
+    ((and (pred proper-list-p) (guard (seq-every-p #'stringp scope)))
+     (--map (or (get-buffer it) it) scope))
+    (_ (user-error "Unknown org-ql block scope: %S" scope))))
+
+(defun org-ql-search--dblock-heading (element)
+  "Return a link to the heading of ELEMENT for a dynamic block."
+  (let* ((heading (org-ql-search--link-heading-search-string
+                   (org-element-property :raw-value element)))
+         (id (and org-id-link-to-org-use-id (org-element-property :ID element)))
+         (file (org-element-property :file element))
+         (target (cond (id (concat "id:" id))
+                       ((and file (not (equal file buffer-file-name)))
+                        (format "file:%s::*%s" file heading))
+                       (t heading))))
+    (org-ql-search--org-make-link-string target (org-link-display-format heading))))
 
 (cl-defun org-dblock-write:org-ql (params)
   "Insert content for org-ql dynamic block at point according to PARAMS.
 Valid parameters include:
+
+  :scope    Search `buffer' (default), `org-agenda-files',
+            `org-directory', `all' (agenda files and open Org
+            buffers), or a list of buffer names or file paths.
 
   :query    An Org QL query expression in either sexp or string
             form.
@@ -315,23 +346,21 @@ this (must be a single line in the Org buffer):
   #+BEGIN: org-ql :query (todo \"UNDERWAY\")
 :columns (priority todo heading) :sort (priority date)
 :ts-format \"%Y-%m-%d %H:%M\""
-  (-let* (((&plist :query :columns :sort :ts-format :take) params)
+  (-let* (((&plist :scope :query :columns :sort :ts-format :take) params)
           (query (cl-etypecase query
                    (string (org-ql--query-string-to-sexp query))
                    (list ;; SAFETY: Query is in sexp form: ask for confirmation, because it could contain arbitrary code.
                     (org-ql--ask-unsafe-query query)
                     query)))
           (columns (or columns '(heading todo (priority "P"))))
+          (sources (org-ql-search--dblock-scope scope))
           ;; MAYBE: Custom column functions.
           (format-fns
            ;; NOTE: Backquoting this alist prevents the lambdas from seeing
            ;; the variable `ts-format', so we use `list' and `cons'.
            (list (cons 'todo (lambda (element)
                                (org-element-property :todo-keyword element)))
-                 (cons 'heading (lambda (element)
-                                  (let ((normalized-heading
-                                         (org-ql-search--link-heading-search-string (org-element-property :raw-value element))))
-                                    (org-ql-search--org-make-link-string normalized-heading (org-link-display-format normalized-heading)))))
+                 (cons 'heading #'org-ql-search--dblock-heading)
                  (cons 'priority (lambda (element)
                                    (--when-let (org-element-property :priority element)
                                      (char-to-string it))))
@@ -346,11 +375,15 @@ this (must be a single line in the Org buffer):
                                    (ts-format ts-format (ts-parse-org-element it)))))
                  (cons 'property (lambda (element property)
                                    (org-element-property (intern (concat ":" (upcase property))) element)))))
-          (elements (org-ql-query :from (current-buffer)
-                                  :where query
-                                  :select '(org-ql-view--resolve-element-properties
-                                            (org-element-headline-parser (line-end-position)))
-                                  :order-by sort)))
+          ;; A nil :from would search the current buffer, not an empty scope.
+          (elements (when sources
+                      (org-ql-query :from sources
+                                    :where query
+                                    :select '(org-element-put-property
+                                              (org-ql-view--resolve-element-properties
+                                               (org-element-headline-parser (line-end-position)))
+                                              :file (buffer-file-name))
+                                    :order-by sort))))
     (when take
       (setf elements (cl-etypecase take
                        ((and integer (satisfies cl-minusp)) (-take-last (abs take) elements))

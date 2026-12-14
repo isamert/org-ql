@@ -500,8 +500,9 @@ It would be expanded to:
 
 ** Dynamic block
 
-Org QL provides a dynamic block that lists entries in the current document matching a query.  In the header, these parameters are supported:
+Org QL provides a dynamic block that lists entries matching a query.  In the header, these parameters are supported:
 
++  ~:scope~: Search ~buffer~ (the current document, by default), ~org-agenda-files~, ~org-directory~, ~all~ (agenda files and open Org buffers), or a list of buffer names or file paths, e.g. ~:scope ("work.org" "projects.org")~.
 +  ~:query~: An Org QL query expression in either sexp or non-sexp form.
 +  ~:columns~ A list of columns, including ~heading~, ~todo~, ~property~, ~priority~, ~deadline~, ~scheduled~, ~closed~.
      -  Each column may also be specified as a list with the second element being a header string.  For example, to abbreviate the priority column: ~(priority "P")~.
@@ -510,7 +511,7 @@ Org QL provides a dynamic block that lists entries in the current document match
 +  ~:take~ Optionally take a number of results from the front (a positive number) or the end (a negative number) of the results.
 +  ~:ts-format~ Optional format string used to format timestamp-based columns.
 
-The heading column is formatted as a link to the heading (not shown in the following example).
+The heading column links to the heading, using a file link for other files.  When ~org-id-link-to-org-use-id~ is non-nil, existing IDs take precedence.
 
 For example, this dynamic block shows the first seven headings that are to-do items with priority A or B, sorted by deadline then priority, with certain columns (including the value of the =agenda-group= property with a custom header) and timestamp format:
 

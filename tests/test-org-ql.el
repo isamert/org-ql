@@ -2141,6 +2141,34 @@ with keyword arg NOW in PLIST."
                     :to-equal temp-filenames)))))
 
     (describe "Dynamic blocks"
+      (it "links to headings in files selected by scope"
+        (with-temp-buffer
+          (org-mode)
+          (let ((org-agenda-files (list (car temp-filenames))))
+            (org-dblock-write:org-ql '(:scope org-agenda-files :query "todo:" :columns (heading)))
+            (expect (buffer-string) :to-match (regexp-quote "test1.org::*Heading 1"))
+            (expect (buffer-string) :not :to-match "test2.org"))))
+
+      (it "includes open agenda files only once in the all scope"
+        (let* ((org-agenda-files (list (car temp-filenames)))
+               (buffer (find-file-noselect (car temp-filenames)))
+               (sources (org-ql-search--dblock-scope 'all)))
+          (expect (cl-count buffer sources) :to-equal 1)
+          (expect (member (car temp-filenames) sources) :to-be nil)))
+
+      (it "prefers existing IDs when enabled"
+        (with-current-buffer (generate-new-buffer "*TEST DBLOCK ID*")
+          (unwind-protect
+              (let ((org-id-link-to-org-use-id t))
+                (org-mode)
+                (insert "* TODO Task\n:PROPERTIES:\n:ID: task-id\n:END:\n")
+                (org-dblock-write:org-ql '(:query "todo:" :columns (heading)))
+                (expect (buffer-string) :to-match (regexp-quote "[[id:task-id][Task]]")))
+            (kill-buffer))))
+
+      (it "rejects malformed scopes"
+        (expect (org-ql-search--dblock-scope '("file.org" 42)) :to-throw 'user-error))
+
       (describe "warn about sexp queries"
 
         (cl-flet ((test-dblock (&optional input)
